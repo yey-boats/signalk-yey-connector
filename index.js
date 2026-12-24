@@ -28,8 +28,37 @@ function loadRuntime () {
   return createRuntime
 }
 
+// SignalK gives every plugin its OWN shallow copy of `app`
+// (signalk-server interfaces/plugins.js: lodash.assign({}, app, ...)), so a
+// property set on ours is invisible to every other plugin. The dashboards API
+// is therefore published process-wide under this well-known symbol; other
+// plugins read globalThis[Symbol.for('yey-boats.dashboards')]. It stays
+// in-process: nothing here is reachable over HTTP.
+const DASHBOARDS_KEY = Symbol.for('yey-boats.dashboards')
+
 module.exports = function signalkYeyConnectorPlugin (app) {
   let runtime
+
+  // app.yeyDashboards: yey.boats dashboards for other plugins on this server,
+  // in-process only (never the resources API: SignalK read access, e.g. a
+  // guest on the boat's Wi-Fi, must not reach them). Every method forwards to
+  // the CURRENT runtime, so a reference kept across a plugin restart still
+  // works; while stopped they reject with code `not_connected`.
+  const stopped = () => Promise.reject(Object.assign(
+    new Error('not connected to yey.boats'), { code: 'not_connected' }))
+  const forward = (name) => (...args) => {
+    const api = runtime && runtime.dashboards
+    if (!api) return stopped()
+    try { return Promise.resolve(api[name](...args)) } catch (err) { return Promise.reject(err) }
+  }
+  const yeyDashboards = Object.freeze({
+    state: forward('state'),
+    linkStart: forward('linkStart'),
+    linkPoll: forward('linkPoll'),
+    list: forward('list'),
+    get: forward('get'),
+    unlink: forward('unlink')
+  })
 
   const plugin = {
     id: 'signalk-yey-connector',
@@ -66,12 +95,40 @@ module.exports = function signalkYeyConnectorPlugin (app) {
           description:
             'Off by default. When on, yey.boats may ask this server to change the ' +
             'autopilot only (steering.autopilot.state, its heading / wind-angle ' +
-            'targets and steering.autopilot.actions.*), carried out by your own ' +
+            'targets and the adjustHeading / tack / advanceMode / advanceWaypoint actions, each value range-checked), carried out by your own ' +
             'autopilot plugin. Nothing else can be written. You must ALSO turn ' +
             'remote steering on in the yey.boats app, with a code sent to your ' +
             'Telegram. The "Never send these paths" list below still applies. ' +
             'Untick to switch it off immediately.',
           default: false
+        },
+        allow_cloud_dashboards: {
+          type: 'boolean',
+          title: 'Allow dashboards from yey.boats',
+          description:
+            'On by default. Lets the boat\'s owner put a dashboard on this boat\'s displays ' +
+            'from yey.boats (through Display Manager): it changes what a display shows, ' +
+            'nothing else, and only the owner\'s own saved dashboards can be sent. Every ' +
+            'show is noted in the plugin status. Untick to refuse them all.',
+          default: true
+        },
+        allow_custom_origin: {
+          type: 'boolean',
+          title: 'Accept connection links from sites other than yey.boats',
+          description:
+            'Off by default. Only for a server you run yourself, over https. While on, ' +
+            'the plugin status and panel show a warning.',
+          default: false
+        },
+        remote_steering_auto_off_hours: {
+          type: 'number',
+          title: 'Switch remote steering off after (hours, 0 = never)',
+          description:
+            'Turns "Allow remote steering" off this many hours after it was turned on. ' +
+            'Every remote steering command, accepted or refused, is also logged in the ' +
+            'plugin data folder (yey-steering-audit.jsonl; refusals in yey-steering-refusals.jsonl).',
+          default: 0,
+          minimum: 0
         },
         advanced: {
           type: 'object',
@@ -93,6 +150,8 @@ module.exports = function signalkYeyConnectorPlugin (app) {
 
     start: (options) => {
       runtime = loadRuntime()({ app, options: options || {}, version: pkg.version })
+      if (app) app.yeyDashboards = yeyDashboards
+      globalThis[DASHBOARDS_KEY] = yeyDashboards
       // start() is async: it returns the first connect cycle. SignalK ignores the
       // return value, and the supervisor already funnels a failed dial into its
       // own retry curve — so the only thing left to do here is make sure an
@@ -104,6 +163,8 @@ module.exports = function signalkYeyConnectorPlugin (app) {
     },
 
     stop: () => {
+      if (app && app.yeyDashboards === yeyDashboards) delete app.yeyDashboards
+      if (globalThis[DASHBOARDS_KEY] === yeyDashboards) delete globalThis[DASHBOARDS_KEY]
       if (runtime) runtime.stop()
       runtime = undefined
     },
