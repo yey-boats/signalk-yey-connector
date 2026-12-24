@@ -53,27 +53,27 @@ jobs:
         with:
           path: connector
 
-      # The bundle is not public, so this job needs NAVIGATOR_READ_TOKEN. Fork
+      # The bundle is not public, so this job needs NAVIGATOR_DEPLOY_KEY. Fork
       # PRs never get secrets: there the check is skipped with a warning (a known
       # gap). Everywhere else — push to main, PRs from this repo — a missing
-      # token FAILS the job: a contract check that silently stops running is
+      # key FAILS the job: a contract check that silently stops running is
       # indistinguishable from one that passes.
-      - name: Require the navigator token (skip only on forks)
+      - name: Require the navigator deploy key (skip only on forks)
         id: gate
         env:
-          HAS_TOKEN: ${{ secrets.NAVIGATOR_READ_TOKEN != '' }}
+          HAS_KEY: ${{ secrets.NAVIGATOR_DEPLOY_KEY != '' }}
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
-          if [ "$HAS_TOKEN" = "true" ]; then
+          if [ "$HAS_KEY" = "true" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           elif [ "$IS_FORK" = "true" ]; then
             echo "::warning::Cross-repo contract check SKIPPED on a fork PR (no secrets)."
             echo "::warning::The etag agreement with boat_plan.py is UNVERIFIED on this run."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::NAVIGATOR_READ_TOKEN is not set, so the cross-repo contract"
-            echo "::error::check cannot run. Add a read-only token for yey-boats/navigator"
-            echo "::error::as the NAVIGATOR_READ_TOKEN Actions secret."
+            echo "::error::NAVIGATOR_DEPLOY_KEY is not set, so the cross-repo contract"
+            echo "::error::check cannot run. Add a read-only deploy key for yey-boats/navigator"
+            echo "::error::as the NAVIGATOR_DEPLOY_KEY Actions secret."
             exit 1
           fi
 
@@ -82,7 +82,7 @@ jobs:
         with:
           repository: yey-boats/navigator
           path: navigator
-          token: ${{ secrets.NAVIGATOR_READ_TOKEN }}
+          ssh-key: ${{ secrets.NAVIGATOR_DEPLOY_KEY }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
