@@ -374,7 +374,7 @@ function runtimeWith (dir, uplink, debugLog = []) {
     app: { debug: (m) => debugLog.push(String(m)), getDataDirPath: () => dir },
     version: '0.5.0',
     options: { enabled: true, boatId: 'b_1', boatCredential: 'bk_1', cloudOrigin: 'https://yey.boats' },
-    deps: { createUplink: () => uplink, source: SOURCE }
+    deps: { createUplink: () => uplink, source: SOURCE, now: () => T0 }
   })
 }
 
@@ -425,7 +425,7 @@ test('runtime: link, list and get over the uplink; the grant is never logged; un
   const started = await api.linkStart()
   assert.equal(started.code, 'ABC-123')
   assert.equal(started.verify_url, LINK.verify_url)
-  assert.ok(Date.parse(started.expires_at) > Date.now())
+  assert.ok(Date.parse(started.expires_at) > T0)
   assert.equal((await api.linkPoll()).status, 'approved')
   assert.deepEqual((await api.list()).dashboards.map((d) => d.id), ['d1', 'd2'])
   assert.deepEqual((await api.get('d1')).doc, GET.dashboard.doc)
